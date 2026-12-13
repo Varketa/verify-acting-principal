@@ -6,6 +6,12 @@ on:
   workflow_call: # release.yml runs these on the tagged commit before it builds
 permissions:
   contents: read
+# A newer push to the same pull request makes the older run's result moot, so it is cancelled. Pushes to main and
+# the release's call (workflow_call, where github.workflow is the caller's) each get a group of their own sha and
+# ref, so they never queue behind or cancel one another.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   js:
     runs-on: ubuntu-latest
