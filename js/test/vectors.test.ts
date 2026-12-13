@@ -636,10 +636,10 @@ test("caller body encoding preserves first refusal and exact bytes", async () =>
   const req = { method: s.request.method, url: s.request.url, assertion: key.sign(claims) };
   const isCode = (code: string) => (err: unknown) => err instanceof VerificationError && err.code === code;
 
-  for (const body of ["\uD800\u{1F9EA}", "\uDC00\u{1F9EA}"]) {
+  for (const body of [String.fromCharCode(0xd800) + "\u{1F9EA}", String.fromCharCode(0xdc00) + "\u{1F9EA}"]) {
     await assert.rejects(h.v.verify({ ...req, body }), isCode("bdy"));
   }
-  const body = "\uD800\u{1F9EA}";
+  const body = String.fromCharCode(0xd800) + "\u{1F9EA}";
   await assert.rejects(h.v.verify({ ...req, body, url: req.url + "/wrong" }), isCode("htu"));
   await assert.rejects(h.v.verify({ ...req, body, assertion: key.sign({ ...claims, tenant: undefined }) }), isCode("bdy"));
   assert.equal((await h.v.verify({ ...req, body: text })).tenant, claims.tenant);
