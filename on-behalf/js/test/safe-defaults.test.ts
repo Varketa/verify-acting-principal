@@ -137,12 +137,16 @@ test("by default a fetch keeps its own credential, re-mints it at expiry, and a 
   advance(5 * 60_000);
   await f(MCP, rpc);
   assert.deepEqual(hops(fake.log), MINT_A);
-  const second = fake.requests.at(-1)?.headers.authorization;
   kit.forget(A);
   fake.log.length = 0;
-  await f(MCP, rpc);
+  // Every fetch made under the signed-out session is refused, and sends nothing.
+  await assert.rejects(f(MCP, rpc), { name: "OnBehalfError", code: "signed_out" });
+  await assert.rejects(g(MCP, rpc), { name: "OnBehalfError", code: "signed_out" });
+  assert.deepEqual(fake.log, []);
+  // A fetch made after the sign-out (the customer's next sign-in) works.
+  const h = await kit.fetchFor(A);
+  assert.equal((await h(MCP, rpc)).status, 200);
   assert.deepEqual(hops(fake.log), ["subject:sess_a", "as:customer", "as:door_token"]);
-  assert.notEqual(fake.requests.at(-1)?.headers.authorization, second);
   fake.done();
 });
 

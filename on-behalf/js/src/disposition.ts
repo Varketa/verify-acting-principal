@@ -30,6 +30,10 @@ export function classify(e: unknown): Disposition {
   if (e.step === "customer" && e.status === 400 && e.code === "invalid_grant" && e.description === ACTOR_REFUSED) {
     return { dropActor: true, dropCustomer: true, reason: "unavailable" };
   }
+  // The customer signed out in this process: nothing to drop, and only a new sign-in helps.
+  if (e.step === "subject" && e.code === "signed_out") {
+    return { dropActor: false, dropCustomer: false, reason: "sign_in_first" };
+  }
   // At the door only a 401 says the token was refused; a 403, a 429 or a tool's own error does not.
   // A 401 that still asks for a nonce (a body that could not be resent, or a nonce that rotated again) refused the
   // proof's freshness, not the token.

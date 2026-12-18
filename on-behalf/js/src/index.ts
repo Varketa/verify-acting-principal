@@ -30,7 +30,8 @@ export interface OnBehalfOptions {
   doorFetch?: DpopFetch;
   /** Ages the cache, in milliseconds. */
   now?: () => number;
-  /** Per call to Varketa; default 15 000. Door requests take the caller's own signal. */
+  /** Per call to Varketa, to the backend's signer and to `subjectToken`; default 15 000. Door requests take the
+   * caller's own signal. */
   timeoutMs?: number;
   /** Keep each customer's door credential between calls, keyed by `CustomerRef.key` alone; default off. Turn it on
    * only when `key` comes from your verified session and `subjectToken` mints for that key and nothing else: with it
@@ -47,12 +48,13 @@ export interface OnBehalf {
   /** A fetch for any MCP client that takes one. It adds this customer's door token and a fresh DPoP proof to each
    * request, refuses any URL but mcpResource, never follows a redirect, answers a door nonce once, and drops the
    * credential on a 401. With the cache off (the default) or `fresh`, the fetch keeps the credential it minted for
-   * its own requests, and mints another when it expires or is refused. `fresh`: all three hops minted anew. */
+   * its own requests, and mints another when it expires or is refused. `fresh`: all three hops minted anew. After
+   * `forget(c)`, the fetch refuses every request with code `signed_out`. */
   fetchFor(c: CustomerRef, o?: { fresh?: boolean }): Promise<DpopFetch>;
   /** The adopter's sign-out, in this process only. The kit drops this customer's cached credential, a mint in flight
-   * is not cached, and every credential already handed out reads as not live, so the kit's own fetches stop using
-   * it. Nothing is revoked at Varketa: a door token already handed out stays valid there until it expires (at most
-   * five minutes), and so does the customer's on-behalf session. */
+   * is not cached, every credential already handed out reads as not live, and every fetch made for this customer
+   * refuses its later requests. Nothing is revoked at Varketa: a door token already handed out stays valid there until
+   * it expires (at most five minutes), and so does the customer's on-behalf session. */
   forget(c: CustomerRef): void;
   /** After a failed call: drops the `refused` credential if `cause` says it was refused. */
   forget(c: CustomerRef, cause: unknown, refused?: McpCredential): void;
@@ -64,13 +66,16 @@ export function createOnBehalf(o: OnBehalfOptions): OnBehalf {
   requireSecureUrl("varketaOrigin", o.varketaOrigin);
   requireSecureUrl("mcpResource", o.mcpResource);
   const maxCached = o.maxCached ?? 1000;
+  const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1) throw new Error("timeoutMs must be a positive integer");
   if (!Number.isInteger(maxCached) || maxCached < 1) throw new Error("maxCached must be a positive integer");
   const source = new OnBehalfTokenSource({
     varketaOrigin: o.varketaOrigin,
     mcpResource: o.mcpResource,
     backend: o.backend,
     subjectToken: o.subjectToken,
-    fetch: withTimeout(o.fetch ?? globalFetch, o.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    fetch: withTimeout(o.fetch ?? globalFetch, timeoutMs),
+    timeoutMs,
     now: o.now ?? Date.now,
     maxCached,
     cache: o.cache === true,

@@ -73,6 +73,28 @@ export const DEFAULT_TIMEOUT_MS = 15_000;
 
 export const globalFetch: HttpFetch = (url, init) => fetch(url, init) as unknown as ReturnType<HttpFetch>;
 
+/** `work`'s result, or a TimeoutError once `ms` pass without one. The work is not cancelled: it is left to settle on
+ * its own, and nothing waits on it. For the adopter's signer and subject token provider, which take no signal. */
+export function withDeadline<T>(work: () => T | Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    // Not unref'd: the deadline must fire even when nothing else keeps the process running, or a caller awaiting a
+    // hung signer would be left pending as the process exits.
+    const timer = setTimeout(() => reject(new DOMException(`no answer within ${ms} ms`, "TimeoutError")), ms);
+    Promise.resolve()
+      .then(work)
+      .then(
+        (v) => {
+          clearTimeout(timer);
+          resolve(v);
+        },
+        (e: unknown) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      );
+  });
+}
+
 /** `f` with a timeout signal on every call. */
 export function withTimeout(f: HttpFetch, timeoutMs: number): HttpFetch {
   return (url, init) => f(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });

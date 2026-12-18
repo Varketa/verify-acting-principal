@@ -65,8 +65,8 @@ onBehalf.forget({ key: session.sid });
 The cache is off by default. Then no customer's credential is kept or shared between calls: each `credentialFor`
 mints hops 2 and 3 for that call, with a fresh subject token, and only your backend's own session (hop 1) is reused
 while it lives. Each `fetchFor` mints one credential and keeps it for that fetch's own requests. When that credential
-expires mid-session, the door refuses it with a 401, or the customer signs out, the fetch mints another for the next
-request; concurrent requests share that one mint. Nothing then rests on `CustomerRef.key` alone.
+expires mid-session or the door refuses it with a 401, the fetch mints another for the next request; concurrent
+requests share that one mint. Nothing then rests on `CustomerRef.key` alone.
 
 `cache: true` keeps each customer's door credential between calls, keyed by `CustomerRef.key`, for up to five
 minutes (`maxCached` customers at most, default 1000), and concurrent calls under one key share one mint. It saves
@@ -83,9 +83,11 @@ credential, as the newer one; without `fresh`, the cache is used.
 ## Sign-out
 
 `forget(c)` acts in this process only. It drops this customer's cached credential, leaves a mint already in flight
-uncached, and marks every credential the kit has handed out for this customer as no longer live, so the kit's own
-fetches mint a new one before their next request. A credential returned by a mint that was in flight during the
-sign-out is marked the same way, though its caller still receives it.
+uncached, and marks every credential the kit has handed out for this customer as no longer live. Every fetch made for
+this customer before the sign-out then refuses its later requests, a request waiting on a mint included, with an
+`OnBehalfError` whose `code` is `signed_out` (reason `sign_in_first`), and sends nothing. A fetch from a later
+`fetchFor` works as usual. A credential returned by a mint that was in flight during the sign-out is marked not live,
+though its caller still receives it. A sign-out keeps no record once nothing made for that customer is held.
 
 It revokes nothing at Varketa. A door token already handed out, or copied, stays valid at the door until it expires,
 at most five minutes after it was minted, and the customer's on-behalf session stays live at Varketa until it
@@ -93,9 +95,11 @@ expires. If you hold a credential from `credentialFor`, stop using it at sign-ou
 
 ## Retries
 
-No attempt re-presents a subject token: Varketa spends it once, even when it then answers 5xx. Each attempt, the
-answer to a DPoP nonce challenge included, fetches a fresh IdP token and signs a fresh assertion. To retry after an
-outage, call the kit again; it mints afresh.
+No attempt re-presents an IdP token or an assertion: Varketa spends each once, even when it then answers 5xx. Each
+attempt, the answer to a DPoP nonce challenge included, fetches a fresh IdP token and signs a fresh assertion. The
+nonce retry re-presents only what Varketa does not spend that way: hop 1's session as hop 2's actor, and hop 2's
+session as hop 3's subject, since a nonce challenge refuses the proof, not the grant. To retry after an outage, call
+the kit again; it mints afresh.
 
 ## Failures
 
@@ -106,12 +110,15 @@ error, a timeout or a failing signer), `code` and `description`. `classify(e)` s
 - hop 2's `invalid_grant` `actor_token_not_usable` drops hop 1;
 - a door 401 drops that customer's credential;
 - `invalid_dpop_proof` drops nothing, with reason `kit_defect` and the server's code: the kit built its request wrong;
-- any other 4xx at hop 2 or 3 drops that customer's credential.
+- any other 4xx at hop 2 or 3 drops that customer's credential;
+- a fetch's `signed_out` refusal drops nothing, with reason `sign_in_first`.
 
 `reason` is a code. The words your customer reads are yours. Varketa's named refusals come in a later version.
 
-Each call to Varketa times out after `timeoutMs` (default 15 s). Door requests through `fetchFor` carry the
-caller's own signal instead, and the door's network errors reach your MCP client as your `fetch` raised them.
+Each call to Varketa, to your backend's `signer` and to `subjectToken` times out after `timeoutMs` (default 15 s),
+so a hung KMS or IdP call fails that call instead of holding every call behind it. A timed-out signer or provider is
+abandoned, not cancelled: give it a timeout of its own as well. Door requests through `fetchFor` carry the caller's
+own signal instead, and the door's network errors reach your MCP client as your `fetch` raised them.
 
 ## The kit never
 

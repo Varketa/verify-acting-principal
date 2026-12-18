@@ -161,6 +161,20 @@ test("every attempt presents a fresh subject: the nonce retry at hop 2", async (
   fake.done();
 });
 
+test("the nonce retry at hop 3 re-presents hop 2's session, and mints no new subject", async () => {
+  const { kit, fake } = setup();
+  fake.once("door_token", { status: 400, headers: { "dpop-nonce": "as-n-1" }, body: { error: "use_dpop_nonce" } });
+  await kit.credentialFor(A);
+  const hop3 = fake.requests.filter((r) => r.step === "door_token");
+  assert.equal(hop3.length, 2);
+  assert.equal(hop3[0]?.form?.subject_token, hop3[1]?.form?.subject_token, "hop 2's session, presented twice");
+  assert.notEqual(hop3[0]?.proof?.payload.jti, hop3[1]?.proof?.payload.jti, "each attempt has its own proof");
+  assert.equal(hop3[1]?.proof?.payload.nonce, "as-n-1");
+  assert.equal(fake.requests.filter((r) => r.step === "customer").length, 1);
+  assert.equal(fake.log.filter((l) => l.startsWith("subject:")).length, 1);
+  fake.done();
+});
+
 test("every attempt presents a fresh assertion: the nonce retry at hop 1", async () => {
   const { kit, fake } = setup();
   fake.once("backend", { status: 400, headers: { "dpop-nonce": "as-n-1" }, body: { error: "use_dpop_nonce" } });

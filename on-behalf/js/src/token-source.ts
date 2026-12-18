@@ -1,7 +1,7 @@
 import type { BackendIdentity } from "./backend-identity.ts";
 import { classify } from "./disposition.ts";
 import { DpopKey } from "./dpop.ts";
-import { OnBehalfError, parseJson, type HttpFetch, type OnBehalfStep } from "./http.ts";
+import { OnBehalfError, parseJson, withDeadline, type HttpFetch, type OnBehalfStep } from "./http.ts";
 
 /** ONE signed-in session of ONE customer. With `cache` on, `key` is the only thing that keeps customers' cached
  * credentials apart: take it from the adopter's verified session, never from request input, and never reuse it across
@@ -33,6 +33,16 @@ interface Timed {
   expiresAt: number;
 }
 
+/** One customer's sign-in as this process knows it. `forget(c)` ends it, and with it everything minted under it and
+ * every fetch made under it. It lives while something holds it: a credential, a fetch, a mint in flight. */
+export interface Session {
+  readonly ended: boolean;
+}
+
+interface Held {
+  ended: boolean;
+}
+
 type Form = () => Promise<Record<string, string>>;
 
 /**
@@ -49,6 +59,8 @@ export class OnBehalfTokenSource {
   readonly #backend: BackendIdentity;
   readonly #subject: SubjectTokenProvider;
   readonly #fetch: HttpFetch;
+  // How long the backend's signer and the subject token provider may take; calls to Varketa carry their own signal.
+  readonly #timeoutMs: number;
   readonly #now: () => number;
   readonly #maxCached: number;
   // Off: no customer's credential is kept or shared between calls, so nothing rests on CustomerRef.key alone.
@@ -60,13 +72,16 @@ export class OnBehalfTokenSource {
   #nonce: string | undefined;
   // In insertion order: the first key is the earliest inserted.
   readonly #customers = new Map<string, Timed>();
-  // Each mint in flight, with the customer's sign-out count when it started.
-  readonly #inFlight = new Map<string, { p: Promise<Timed>; signOuts: number }>();
-  // Each credential handed out, with its lifetime and its customer's sign-out count, so a holder can ask whether
-  // it is still live.
-  readonly #issued = new WeakMap<McpCredential, { t: Timed; key: string; signOuts: number }>();
-  // How many times each customer was forgotten at sign-out: a mint that started before one is never cached.
-  readonly #signOuts = new Map<string, number>();
+  // Each mint in flight, with the session it was started under.
+  readonly #inFlight = new Map<string, { p: Promise<Timed>; session: Held }>();
+  // Each credential handed out, with its lifetime and its session, so a holder can ask whether it is still live.
+  readonly #issued = new WeakMap<McpCredential, { t: Timed; session: Held }>();
+  // Each customer's current session, held weakly: an entry lasts only while a credential, a fetch or a mint holds its
+  // session, so a key signed out or simply abandoned leaves nothing behind.
+  readonly #sessions = new Map<string, WeakRef<Held>>();
+  readonly #collected = new FinalizationRegistry<{ key: string; ref: WeakRef<Held> }>(({ key, ref }) => {
+    if (this.#sessions.get(key) === ref) this.#sessions.delete(key);
+  });
 
   constructor(o: {
     varketaOrigin: string;
@@ -74,6 +89,7 @@ export class OnBehalfTokenSource {
     backend: BackendIdentity;
     subjectToken: SubjectTokenProvider;
     fetch: HttpFetch;
+    timeoutMs: number;
     now: () => number;
     maxCached: number;
     cache: boolean;
@@ -83,6 +99,7 @@ export class OnBehalfTokenSource {
     this.#backend = o.backend;
     this.#subject = o.subjectToken;
     this.#fetch = o.fetch;
+    this.#timeoutMs = o.timeoutMs;
     this.#now = o.now;
     this.#maxCached = o.maxCached;
     this.#cache = o.cache;
@@ -92,8 +109,10 @@ export class OnBehalfTokenSource {
     return t !== null && t !== undefined && t.expiresAt - MARGIN_MS > this.#now();
   }
 
-  /** One grant. `form` runs afresh for each send, so no attempt re-presents a subject token: the exchange spends
-   * its `jti` once, and a second send of it can only be refused. */
+  /** One grant. `form` runs afresh for each send, so no attempt re-presents an assertion or an IdP token: the
+   * exchange spends their `jti` once, and a second send of one can only be refused. The nonce retry re-presents what
+   * is not spent that way: hop 1's session as hop 2's actor, and hop 2's session as hop 3's subject. A nonce
+   * challenge refuses the proof, not the grant (RFC 9449 §8). */
   async #grant(path: string, form: Form, what: string, step: OnBehalfStep): Promise<Timed> {
     const url = `${this.#origin}${path}`;
     const send = async () => {
@@ -184,7 +203,8 @@ export class OnBehalfTokenSource {
    * do; `now` only ages the cache. A signer that fails (a KMS outage) is step backend, status 0. */
   async #assertion(): Promise<string> {
     try {
-      return await this.#backend.assertion(Math.floor(Date.now() / 1000));
+      // A deadline: a hung signer would otherwise hold the shared hop 1 mint, and every call behind it, forever.
+      return await withDeadline(() => this.#backend.assertion(Math.floor(Date.now() / 1000)), this.#timeoutMs);
     } catch (e) {
       throw new OnBehalfError("backend", 0, null, { what: "the backend's signer", cause: e });
     }
@@ -192,7 +212,8 @@ export class OnBehalfTokenSource {
 
   async #subjectToken(c: CustomerRef): Promise<string> {
     try {
-      return await this.#subject({ key: c.key });
+      // A deadline, because a hung provider would otherwise hold a shared mint, and every call behind it, forever.
+      return await withDeadline(() => this.#subject({ key: c.key }), this.#timeoutMs);
     } catch (e) {
       if (e instanceof OnBehalfError) throw e;
       throw new OnBehalfError("subject", 0, null, { what: "the subject token provider", cause: e });
@@ -246,12 +267,28 @@ export class OnBehalfTokenSource {
     this.#customers.set(key, t);
   }
 
-  #signOutCount(key: string): number {
-    return this.#signOuts.get(key) ?? 0;
+  /** This customer's current session: the one something still holds, or a new one. */
+  session(key: string): Session {
+    return this.#held(key);
   }
 
-  /** `signOuts`: the customer's sign-out count when `t` was minted; a sign-out since then makes it not live. */
-  #credential(key: string, t: Timed, signOuts: number): McpCredential {
+  #held(key: string): Held {
+    const current = this.#sessions.get(key)?.deref();
+    if (current !== undefined) return current;
+    const s: Held = { ended: false };
+    const ref = new WeakRef(s);
+    this.#sessions.set(key, ref);
+    this.#collected.register(s, { key, ref });
+    return s;
+  }
+
+  /** How many customers' sessions are tracked: those something still holds, until the collector reports the rest. */
+  get trackedSessions(): number {
+    return this.#sessions.size;
+  }
+
+  /** `session`: the one `t` was minted under; its sign-out makes the credential not live. */
+  #credential(session: Held, t: Timed): McpCredential {
     const dpop = this.#key;
     const resource = new URL(this.#resource).href;
     const accessToken = t.token;
@@ -263,14 +300,14 @@ export class OnBehalfTokenSource {
         return dpop.proof(method.toUpperCase(), url, { accessToken, ...nonce });
       },
     });
-    this.#issued.set(cred, { t, key, signOuts });
+    this.#issued.set(cred, { t, session });
     return cred;
   }
 
   /** Whether `cred` still has more than the margin of its life left, and its customer has not signed out since. */
   live(cred: McpCredential): boolean {
     const i = this.#issued.get(cred);
-    return i !== undefined && i.signOuts === this.#signOutCount(i.key) && this.#live(i.t);
+    return i !== undefined && !i.session.ended && this.#live(i.t);
   }
 
   /** Whether customers' credentials are cached between calls. */
@@ -284,23 +321,23 @@ export class OnBehalfTokenSource {
     // With the cache off, each call mints its own credential: hops 2 and 3 always, hop 1 too when `fresh`. Nothing
     // is read from or written to the customer cache, and no mint is shared with another call under the same key.
     if (!this.#cache) {
-      const signOuts = this.#signOutCount(key);
-      return this.#credential(key, await this.#mint({ key }, o.fresh === true), signOuts);
+      const session = this.#held(key);
+      return this.#credential(session, await this.#mint({ key }, o.fresh === true));
     }
     // A fresh credential mints all three hops without reading the cache, then replaces this customer's cached
     // entry as the newer credential. A mint already in flight for the key is then left uncached, and a sign-out
     // during the mint leaves this one uncached.
     if (o.fresh === true) {
-      const signOuts = this.#signOutCount(key);
+      const session = this.#held(key);
       const t = await this.#mint({ key }, true);
-      if (this.#signOutCount(key) === signOuts) {
+      if (!session.ended) {
         this.#inFlight.delete(key);
         this.#remember(key, t);
       }
-      return this.#credential(key, t, signOuts);
+      return this.#credential(session, t);
     }
     const cached = this.#customers.get(key);
-    if (this.#live(cached)) return this.#credential(key, cached, this.#signOutCount(key));
+    if (this.#live(cached)) return this.#credential(this.#held(key), cached);
     let pending = this.#inFlight.get(key);
     if (pending === undefined) {
       const p: Promise<Timed> = this.#mint({ key }).then(
@@ -317,10 +354,10 @@ export class OnBehalfTokenSource {
           throw e;
         },
       );
-      pending = { p, signOuts: this.#signOutCount(key) };
+      pending = { p, session: this.#held(key) };
       this.#inFlight.set(key, pending);
     }
-    return this.#credential(key, await pending.p, pending.signOuts);
+    return this.#credential(pending.session, await pending.p);
   }
 
   /** With no cause, drops this customer's credential (sign-out). With a cause, drops it only when the cause says
@@ -332,7 +369,11 @@ export class OnBehalfTokenSource {
       if (refused !== undefined && this.#customers.get(c.key)?.token !== refused.accessToken) return;
     } else {
       this.#inFlight.delete(c.key);
-      this.#signOuts.set(c.key, this.#signOutCount(c.key) + 1);
+      // Ends the session everything for this customer was minted or made under. A key that nothing holds has no
+      // session, and its sign-out leaves no record.
+      const session = this.#sessions.get(c.key)?.deref();
+      if (session !== undefined) session.ended = true;
+      this.#sessions.delete(c.key);
     }
     this.#customers.delete(c.key);
   }

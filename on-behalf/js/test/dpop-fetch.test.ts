@@ -198,14 +198,16 @@ test("a fresh fetch's credential refused by the door is replaced on the next req
   fake.done();
 });
 
-test("a sign-out during a fresh fetch's mint ends that credential", async () => {
+test("a sign-out during a fresh fetch's mint ends that fetch, and leaves its credential uncached", async () => {
   const { kit, fake } = setup();
   const pending = kit.fetchFor(A, { fresh: true });
   kit.forget(A); // sign-out while the fetch's first fresh mint is in flight
-  const f = await pending;
+  await assert.rejects(pending, { name: "OnBehalfError", step: "subject", code: "signed_out" });
+  // The customer's next sign-in starts from nothing cached for them: hops 2 and 3 again, hop 1 reused.
   fake.log.length = 0;
-  await f(MCP, rpc("tools/call"));
-  assert.deepEqual(hops(fake.log), ["as:backend", "subject:sess_a", "as:customer", "as:door_token"]);
+  const g = await kit.fetchFor(A);
+  assert.equal((await g(MCP, rpc("tools/call"))).status, 200);
+  assert.deepEqual(hops(fake.log), ["subject:sess_a", "as:customer", "as:door_token"]);
   fake.done();
 });
 
@@ -219,16 +221,14 @@ test("concurrent requests on a fresh fetch share one re-mint", async () => {
   fake.done();
 });
 
-test("a sign-out ends a fresh fetch's own credential", async () => {
+test("a sign-out ends a fresh fetch: later requests are refused before anything is sent", async () => {
   const { kit, fake } = setup();
   const f = await kit.fetchFor(A, { fresh: true });
   await f(MCP, rpc("tools/call"));
-  const first = fake.requests.at(-1)?.headers.authorization;
   kit.forget(A);
   fake.log.length = 0;
-  await f(MCP, rpc("tools/call"));
-  assert.deepEqual(hops(fake.log), ["as:backend", "subject:sess_a", "as:customer", "as:door_token"]);
-  assert.notEqual(fake.requests.at(-1)?.headers.authorization, first);
+  await assert.rejects(f(MCP, rpc("tools/call")), { name: "OnBehalfError", code: "signed_out" });
+  assert.deepEqual(fake.log, [], "no mint and no door request");
   fake.done();
 });
 
