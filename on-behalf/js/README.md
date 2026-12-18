@@ -60,6 +60,16 @@ onBehalf.forget({ key: session.sid });
 - **`forget(c)`** when the customer signs out. See [Sign-out](#sign-out) for what it does and does not end.
 - **`jwks()`** served at your backend issuer's key URL. Pass `previousKeys` to keep serving a rotated-out key.
 
+## What your API receives
+
+When a tool call your customer makes through the door reaches your own API, its `Varketa-Acting-Principal`
+assertion has `act_kind` `on_behalf`, at claim set 5 or later
+([SPEC §4](https://github.com/Varketa/verify-acting-principal/blob/main/SPEC.md#4-use-the-identity)). `sub` and
+`grant` are your customer's, and `act` names your backend as `{"sub": "<its admission id at Varketa>", "iss":
+"<the issuer that admission asserts>"}`. `presence` is `delegated`, and there is no `run_id`. Varketa never signs an
+`on_behalf` assertion below claim set 5, so your API needs a verifier that accepts it: 0.3.0 or later of
+`@varketa/verify-acting-principal` or `varketa-verify-acting-principal`.
+
 ## Caching
 
 The cache is off by default. Then no customer's credential is kept or shared between calls: each `credentialFor`
