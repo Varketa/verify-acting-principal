@@ -116,6 +116,44 @@ test("with the cache on, a fetch also ends at sign-out", async () => {
   fake.done();
 });
 
+test("forget(c, undefined) and forget(c, null) sign out, as forget(c) does; a real cause does not", async () => {
+  for (const why of [[undefined], [null], [undefined, "refused"], [null, "refused"]] as const) {
+    const { kit, fake } = setup();
+    const f = await kit.fetchFor(A);
+    const cred = await kit.credentialFor(A);
+    kit.forget(A, why[0], why[1] === "refused" ? cred : undefined);
+    fake.log.length = 0;
+    await assert.rejects(f(MCP, rpc), { code: "signed_out" }, String(why));
+    assert.deepEqual(fake.log, [], String(why));
+  }
+  const { kit, fake } = setup();
+  const f = await kit.fetchFor(A);
+  const cred = await kit.credentialFor(A);
+  kit.forget(A, new OnBehalfError("door", 401, "invalid_token", { what: "the MCP door" }), cred);
+  assert.equal((await f(MCP, rpc)).status, 200); // the refused credential is replaced, and the fetch goes on
+  fake.done();
+});
+
+test("a sign-out while the door answers with a nonce challenge ends that request before its retry", async () => {
+  const sent: string[] = [];
+  let signOut = () => {};
+  const { kit } = setup({
+    cache: undefined,
+    doorFetch: async () => {
+      sent.push("door");
+      signOut(); // the customer signs out while the door is answering
+      return new Response(null, {
+        status: 401,
+        headers: { "dpop-nonce": "n1", "www-authenticate": 'DPoP error="use_dpop_nonce"' },
+      });
+    },
+  });
+  const f = await kit.fetchFor(A);
+  signOut = () => kit.forget(A);
+  await assert.rejects(f(MCP, rpc), { name: "OnBehalfError", code: "signed_out" });
+  assert.deepEqual(sent, ["door"]);
+});
+
 function source() {
   const backend = new BackendIdentity({ ...BACKEND, privateKeyPem: backendPem() });
   const fake = new FakeVarketa(() => backend.jwks());

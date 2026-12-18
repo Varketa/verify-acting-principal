@@ -97,6 +97,8 @@ export async function credentialBoundFetch(o: {
       resendable(init.body)
     ) {
       await res.body?.cancel();
+      // A sign-out during the first round trip ends the request here: the retry would send after it.
+      open();
       res = await send();
       o.nonce.value = res.headers.get("dpop-nonce") ?? o.nonce.value;
     }

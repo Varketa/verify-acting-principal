@@ -361,9 +361,10 @@ export class OnBehalfTokenSource {
   }
 
   /** With no cause, drops this customer's credential (sign-out). With a cause, drops it only when the cause says
-   * the credential was refused, and only the `refused` one, never a newer one cached since. */
+   * the credential was refused, and only the `refused` one, never a newer one cached since. A cause of `undefined`
+   * or `null` is no cause: `forget(c, err)` with no error signs the customer out, as failing safe. */
   forget(c: CustomerRef, ...why: [] | [cause: unknown, refused?: McpCredential]): void {
-    if (why.length > 0) {
+    if (why.length > 0 && why[0] !== undefined && why[0] !== null) {
       const [cause, refused] = why;
       if (!classify(cause).dropCustomer) return;
       if (refused !== undefined && this.#customers.get(c.key)?.token !== refused.accessToken) return;

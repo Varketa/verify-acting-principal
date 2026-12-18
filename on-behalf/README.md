@@ -83,11 +83,13 @@ credential, as the newer one; without `fresh`, the cache is used.
 ## Sign-out
 
 `forget(c)` acts in this process only. It drops this customer's cached credential, leaves a mint already in flight
-uncached, and marks every credential the kit has handed out for this customer as no longer live. Every fetch made for
-this customer before the sign-out then refuses its later requests, a request waiting on a mint included, with an
-`OnBehalfError` whose `code` is `signed_out` (reason `sign_in_first`), and sends nothing. A fetch from a later
-`fetchFor` works as usual. A credential returned by a mint that was in flight during the sign-out is marked not live,
-though its caller still receives it. A sign-out keeps no record once nothing made for that customer is held.
+uncached, and marks every credential the kit has handed out for this customer as no longer live. Every fetch made
+for this customer before the sign-out then refuses its later requests, a request waiting on a mint included, with an
+`OnBehalfError` whose `code` is `signed_out` (reason `sign_in_first`), and sends nothing, not even the retry of a
+request whose door asked for a nonce. `forget(c, undefined)` and `forget(c, null)` are sign-outs too. A fetch from a
+later `fetchFor` works as usual. A credential returned by a mint that was in flight during the sign-out is marked
+not live, though its caller still receives it. A sign-out keeps no record once nothing made for that customer is
+held.
 
 It revokes nothing at Varketa. A door token already handed out, or copied, stays valid at the door until it expires,
 at most five minutes after it was minted, and the customer's on-behalf session stays live at Varketa until it

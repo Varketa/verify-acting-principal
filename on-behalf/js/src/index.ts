@@ -56,7 +56,8 @@ export interface OnBehalf {
    * refuses its later requests. Nothing is revoked at Varketa: a door token already handed out stays valid there until
    * it expires (at most five minutes), and so does the customer's on-behalf session. */
   forget(c: CustomerRef): void;
-  /** After a failed call: drops the `refused` credential if `cause` says it was refused. */
+  /** After a failed call: drops the `refused` credential if `cause` says it was refused. A `cause` of `undefined` or
+   * `null` is no cause, so the call is a sign-out, as `forget(c)`. */
   forget(c: CustomerRef, cause: unknown, refused?: McpCredential): void;
   /** The backend's key set, to serve at its issuer's key URL. */
   jwks(): { keys: Jwk[] };
