@@ -2,7 +2,7 @@
 // Server only. See ../../README.md for what the adopter must supply.
 import type { BackendIdentity, Jwk } from "./backend-identity.ts";
 import { credentialBoundFetch, type DpopFetch, type NonceBox } from "./dpop-fetch.ts";
-import { DEFAULT_TIMEOUT_MS, globalFetch, withTimeout, type HttpFetch } from "./http.ts";
+import { DEFAULT_TIMEOUT_MS, globalFetch, requireSecureUrl, withTimeout, type HttpFetch } from "./http.ts";
 import {
   OnBehalfTokenSource,
   type CustomerRef,
@@ -18,9 +18,9 @@ export { OnBehalfError, type HttpFetch, type OnBehalfReason, type OnBehalfStep }
 export type { CustomerRef, McpCredential, SubjectTokenProvider } from "./token-source.ts";
 
 export interface OnBehalfOptions {
-  /** Serves /login/token-exchange and /oauth/token. */
+  /** Serves /login/token-exchange and /oauth/token. https; plain http for localhost only. */
   varketaOrigin: string;
-  /** The tenant door's /mcp URL. No door token or proof is sent anywhere else. */
+  /** The tenant door's /mcp URL. No door token or proof is sent anywhere else. https; plain http for localhost only. */
   mcpResource: string;
   backend: BackendIdentity;
   subjectToken: SubjectTokenProvider;
@@ -32,18 +32,27 @@ export interface OnBehalfOptions {
   now?: () => number;
   /** Per call to Varketa; default 15 000. Door requests take the caller's own signal. */
   timeoutMs?: number;
-  /** Customers' credentials held at most; default 1000. */
+  /** Keep each customer's door credential between calls, keyed by `CustomerRef.key` alone; default off. Turn it on
+   * only when `key` comes from your verified session and `subjectToken` mints for that key and nothing else: with it
+   * on, two customers under one key share one door token for up to five minutes. */
+  cache?: boolean;
+  /** With `cache`: customers' credentials held at most; default 1000. */
   maxCached?: number;
 }
 
 export interface OnBehalf {
-  /** This customer's door credential: cached, or with `fresh` all three hops minted anew, replacing the cache. */
+  /** This customer's door credential. With the cache off (the default), minted for this call; with `cache`, the
+   * cached one. `fresh`: all three hops minted anew, which with `cache` also replaces the cached one. */
   credentialFor(c: CustomerRef, o?: { fresh?: boolean }): Promise<McpCredential>;
   /** A fetch for any MCP client that takes one. It adds this customer's door token and a fresh DPoP proof to each
-   * request, refuses any URL but mcpResource, answers a door nonce once, and drops the credential on a 401.
-   * `fresh`: all three hops minted anew (replacing the cache), and re-minted when it expires or is refused. */
+   * request, refuses any URL but mcpResource, never follows a redirect, answers a door nonce once, and drops the
+   * credential on a 401. With the cache off (the default) or `fresh`, the fetch keeps the credential it minted for
+   * its own requests, and mints another when it expires or is refused. `fresh`: all three hops minted anew. */
   fetchFor(c: CustomerRef, o?: { fresh?: boolean }): Promise<DpopFetch>;
-  /** The adopter's sign-out: drops this customer's credential. */
+  /** The adopter's sign-out, in this process only. The kit drops this customer's cached credential, a mint in flight
+   * is not cached, and every credential already handed out reads as not live, so the kit's own fetches stop using
+   * it. Nothing is revoked at Varketa: a door token already handed out stays valid there until it expires (at most
+   * five minutes), and so does the customer's on-behalf session. */
   forget(c: CustomerRef): void;
   /** After a failed call: drops the `refused` credential if `cause` says it was refused. */
   forget(c: CustomerRef, cause: unknown, refused?: McpCredential): void;
@@ -52,8 +61,8 @@ export interface OnBehalf {
 }
 
 export function createOnBehalf(o: OnBehalfOptions): OnBehalf {
-  new URL(o.varketaOrigin);
-  new URL(o.mcpResource);
+  requireSecureUrl("varketaOrigin", o.varketaOrigin);
+  requireSecureUrl("mcpResource", o.mcpResource);
   const maxCached = o.maxCached ?? 1000;
   if (!Number.isInteger(maxCached) || maxCached < 1) throw new Error("maxCached must be a positive integer");
   const source = new OnBehalfTokenSource({
@@ -64,6 +73,7 @@ export function createOnBehalf(o: OnBehalfOptions): OnBehalf {
     fetch: withTimeout(o.fetch ?? globalFetch, o.timeoutMs ?? DEFAULT_TIMEOUT_MS),
     now: o.now ?? Date.now,
     maxCached,
+    cache: o.cache === true,
   });
   const doorNonce: NonceBox = { value: undefined };
   const doorFetch: DpopFetch = o.doorFetch ?? ((url, init) => fetch(url, init));
@@ -77,6 +87,7 @@ export function createOnBehalf(o: OnBehalfOptions): OnBehalf {
         source,
         customer: c,
         resource: o.mcpResource,
+        hold: opts?.fresh === true || !source.caching,
         fresh: opts?.fresh === true,
         nonce: doorNonce,
         fetch: doorFetch,

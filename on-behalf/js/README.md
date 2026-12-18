@@ -1,8 +1,8 @@
 # mcp-on-behalf
 
 Call a Varketa tenant's MCP door as your signed-in customer, from your backend. `@varketa/mcp-on-behalf` runs the
-three token hops, binds every token to one DPoP key, caches the result per customer, and gives any MCP client that
-takes a `fetch` a credential-bound one.
+three token hops, binds every token to one DPoP key, and gives any MCP client that takes a `fetch` a credential-bound
+one. It caches customers' credentials only when you turn the cache on.
 
 Not yet released: version `0.0.0`, and its fixture set (`fixtures/v0`) is provisional. Do not depend on it yet.
 
@@ -52,22 +52,44 @@ onBehalf.forget({ key: session.sid });
 ## What you must supply
 
 - **`CustomerRef.key`**: one key per signed-in session of one customer, from your verified session (for Clerk, the
-  session's `sid`). Never from request input, and never reused across customers. It is the ONLY thing that keeps
-  customers' cached credentials apart: the kit never reads a token's claims, so two customers under one key share one
-  door token for up to five minutes.
+  session's `sid`). Never from request input, and never reused across customers. With `cache` on, it is the ONLY
+  thing that keeps customers' cached credentials apart: the kit never reads a token's claims, so two customers under
+  one key share one door token for up to five minutes.
 - **`subjectToken`**: the signed-in customer's fresh IdP token, minted server-side. The kit calls it once per attempt
   and never caches it.
-- **`forget(c)`** when the customer signs out. It also ends any credential a mint in flight returns, and any fetch's
-  own fresh credential: none of them is cached or used again.
+- **`forget(c)`** when the customer signs out. See [Sign-out](#sign-out) for what it does and does not end.
 - **`jwks()`** served at your backend issuer's key URL. Pass `previousKeys` to keep serving a rotated-out key.
+
+## Caching
+
+The cache is off by default. Then no customer's credential is kept or shared between calls: each `credentialFor`
+mints hops 2 and 3 for that call, with a fresh subject token, and only your backend's own session (hop 1) is reused
+while it lives. Each `fetchFor` mints one credential and keeps it for that fetch's own requests. When that credential
+expires mid-session, the door refuses it with a 401, or the customer signs out, the fetch mints another for the next
+request; concurrent requests share that one mint. Nothing then rests on `CustomerRef.key` alone.
+
+`cache: true` keeps each customer's door credential between calls, keyed by `CustomerRef.key`, for up to five
+minutes (`maxCached` customers at most, default 1000), and concurrent calls under one key share one mint. It saves
+two hops per call. Turn it on only when `key` comes from your verified session and your `subjectToken` mints for that
+key and nothing else, never from ambient request state: a mistake there serves one customer another's credential.
 
 ## Fresh credentials
 
-`credentialFor(c, { fresh: true })` and `fetchFor(c, { fresh: true })` mint all three hops anew, hop 1 included,
-without reading the cache. The result replaces the cached hop 1 and this customer's cached credential, as the newer
-one. A fresh fetch keeps the credential it minted. When that credential expires mid-session, the door refuses it
-with a 401, or the customer signs out, the fetch mints another fresh one for the next request, with a fresh subject
-token; concurrent requests share that one mint. Without `fresh`, the cache is used.
+`credentialFor(c, { fresh: true })` and `fetchFor(c, { fresh: true })` mint all three hops anew, hop 1 included. A
+fresh fetch keeps the credential it minted, and re-mints all three hops when it expires or is refused. With `cache`
+on, a fresh credential is minted without reading the cache and replaces the cached hop 1 and this customer's cached
+credential, as the newer one; without `fresh`, the cache is used.
+
+## Sign-out
+
+`forget(c)` acts in this process only. It drops this customer's cached credential, leaves a mint already in flight
+uncached, and marks every credential the kit has handed out for this customer as no longer live, so the kit's own
+fetches mint a new one before their next request. A credential returned by a mint that was in flight during the
+sign-out is marked the same way, though its caller still receives it.
+
+It revokes nothing at Varketa. A door token already handed out, or copied, stays valid at the door until it expires,
+at most five minutes after it was minted, and the customer's on-behalf session stays live at Varketa until it
+expires. If you hold a credential from `credentialFor`, stop using it at sign-out yourself.
 
 ## Retries
 
@@ -93,6 +115,10 @@ caller's own signal instead, and the door's network errors reach your MCP client
 
 ## The kit never
 
+- sends a token, a proof or the IdP token over plain http: every URL must be https, except `http://localhost`,
+  `http://127.0.0.1` and `http://[::1]` for development;
+- follows a redirect: every call passes `redirect: "error"`, so a redirect fails the call instead of re-sending a
+  token, a proof or a request body elsewhere. A `fetch` or `doorFetch` you supply must honour it;
 - sends the IdP token anywhere but hop 2, or caches or logs it;
 - sends hop 1's session as a bearer token;
 - sends a door token or proof to any URL but `mcpResource` (`fetchFor` refuses before sending);

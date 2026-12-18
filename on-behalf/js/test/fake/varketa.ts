@@ -197,6 +197,7 @@ export class FakeVarketa {
         text: async () => (a.body === undefined ? "" : typeof a.body === "string" ? a.body : JSON.stringify(a.body)),
       };
     };
+    this.#check(init.redirect === "error", "every call to Varketa or Clerk refuses a redirect");
     if (url.startsWith(`${CLERK_API}/v1/sessions/`)) {
       const m = /\/v1\/sessions\/([^/]+)\/tokens\/varketa$/.exec(url);
       this.#check(m !== null && init.headers.authorization === "Bearer sk_test_fake", "a Clerk template request");
@@ -254,6 +255,7 @@ export class FakeVarketa {
     const method = init.method ?? "GET";
     const rec = this.#record("door", href, method, headers, typeof init.body === "string" ? init.body : null);
     this.#check(href === MCP, `the door got a request for ${href}`);
+    this.#check(init.redirect === "error", "every door request refuses a redirect");
     const token = /^DPoP (.+)$/.exec(headers.authorization ?? "")?.[1];
     if (token === undefined) this.#fail("the door's request carries no DPoP token");
     const { jkt } = this.#proof(rec, token);

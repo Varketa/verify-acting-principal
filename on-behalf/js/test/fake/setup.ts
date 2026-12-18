@@ -19,6 +19,8 @@ export function setup(o: Partial<OnBehalfOptions> & { pem?: string } = {}) {
     fetch: fake.fetch,
     doorFetch: fake.doorFetch,
     now: () => now,
+    // Most tests are about the cache; a test of the default passes `cache: undefined`.
+    cache: true,
     ...o,
   });
   return { kit, fake, backend, pem, advance: (ms: number) => (now += ms) };

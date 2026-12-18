@@ -1,9 +1,10 @@
 import { classify } from "./disposition.ts";
 
 // The outbound HTTP shape the kit's calls to Varketa and the IdP use. The global fetch fits it; tests pass a fake.
+// Every call passes `redirect: "error"`: a fetch you supply must honour it, and never follow a redirect.
 export type HttpFetch = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal },
+  init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal; redirect?: "error" },
 ) => Promise<{ status: number; headers: { get(name: string): string | null }; text: () => Promise<string> }>;
 
 /** Which call failed: the adopter's subject token, Varketa's exchange for the backend or for the customer,
@@ -49,6 +50,22 @@ export function parseJson(text: string): unknown {
   } catch {
     return null;
   }
+}
+
+// Loopback hosts, the only ones a URL may name over plain http (a local Varketa in development).
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** `value` as a URL the kit may send a credential to: https, or http to a loopback host only. Anything else is
+ * refused before any call, so no token, proof or IdP token ever leaves in clear text. */
+export function requireSecureUrl(name: string, value: string): URL {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch (e) {
+    throw new Error(`${name} is not a URL`, { cause: e });
+  }
+  if (url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname))) return url;
+  throw new Error(`${name} must be an https URL (plain http is accepted for localhost only)`);
 }
 
 /** How long one call to Varketa or the IdP may take, unless the adopter sets `timeoutMs`. */

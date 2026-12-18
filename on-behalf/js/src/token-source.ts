@@ -3,8 +3,9 @@ import { classify } from "./disposition.ts";
 import { DpopKey } from "./dpop.ts";
 import { OnBehalfError, parseJson, type HttpFetch, type OnBehalfStep } from "./http.ts";
 
-/** ONE signed-in session of ONE customer. `key` is the only thing that keeps customers' cached credentials apart:
- * take it from the adopter's verified session, never from request input, and never reuse it across customers. */
+/** ONE signed-in session of ONE customer. With `cache` on, `key` is the only thing that keeps customers' cached
+ * credentials apart: take it from the adopter's verified session, never from request input, and never reuse it across
+ * customers. */
 export interface CustomerRef {
   key: string;
 }
@@ -50,6 +51,8 @@ export class OnBehalfTokenSource {
   readonly #fetch: HttpFetch;
   readonly #now: () => number;
   readonly #maxCached: number;
+  // Off: no customer's credential is kept or shared between calls, so nothing rests on CustomerRef.key alone.
+  readonly #cache: boolean;
   readonly #key = DpopKey.generate();
   #actor: Timed | null = null;
   #actorInFlight: Promise<Timed> | null = null;
@@ -73,6 +76,7 @@ export class OnBehalfTokenSource {
     fetch: HttpFetch;
     now: () => number;
     maxCached: number;
+    cache: boolean;
   }) {
     this.#origin = o.varketaOrigin.replace(/\/+$/, "");
     this.#resource = o.mcpResource;
@@ -81,6 +85,7 @@ export class OnBehalfTokenSource {
     this.#fetch = o.fetch;
     this.#now = o.now;
     this.#maxCached = o.maxCached;
+    this.#cache = o.cache;
   }
 
   #live(t: Timed | null | undefined): t is Timed {
@@ -104,6 +109,8 @@ export class OnBehalfTokenSource {
             dpop: this.#key.proof("POST", url, nonce !== undefined ? { nonce } : {}),
           },
           body,
+          // A redirect would re-send the form, its subject or actor token included, to another URL.
+          redirect: "error",
         });
         text = await res.text();
       } catch (e) {
@@ -266,9 +273,20 @@ export class OnBehalfTokenSource {
     return i !== undefined && i.signOuts === this.#signOutCount(i.key) && this.#live(i.t);
   }
 
+  /** Whether customers' credentials are cached between calls. */
+  get caching(): boolean {
+    return this.#cache;
+  }
+
   async credentialFor(c: CustomerRef, o: { fresh?: boolean } = {}): Promise<McpCredential> {
     const key = c.key;
     if (typeof key !== "string" || key === "") throw new Error("CustomerRef.key must be a non-empty string");
+    // With the cache off, each call mints its own credential: hops 2 and 3 always, hop 1 too when `fresh`. Nothing
+    // is read from or written to the customer cache, and no mint is shared with another call under the same key.
+    if (!this.#cache) {
+      const signOuts = this.#signOutCount(key);
+      return this.#credential(key, await this.#mint({ key }, o.fresh === true), signOuts);
+    }
     // A fresh credential mints all three hops without reading the cache, then replaces this customer's cached
     // entry as the newer credential. A mint already in flight for the key is then left uncached, and a sign-out
     // during the mint leaves this one uncached.

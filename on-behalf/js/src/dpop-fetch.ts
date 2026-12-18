@@ -26,29 +26,32 @@ export function challengeError(res: { headers: { get(name: string): string | nul
 const resendable = (body: RequestInit["body"]) => body === undefined || body === null || typeof body === "string";
 
 /** A fetch that sends only to `resource`, adding the customer's door token and a fresh proof to each request. It
- * answers a door nonce once and drops the credential on a 401. `fresh` holds the credential it minted (which
- * also replaces the cached one). When it expires or the door refuses it, the next request mints another fresh one,
- * with a fresh subject token. */
+ * answers a door nonce once and drops the credential on a 401. With `hold`, it keeps the credential it minted for
+ * its own requests (`fresh`: all three hops, which with the cache on also replaces the cached one). When that
+ * credential expires, the door refuses it, or the customer signs out, the next request mints another, with a fresh
+ * subject token. Without `hold`, each request takes the cached credential. */
 export async function credentialBoundFetch(o: {
   source: CredentialSource;
   customer: CustomerRef;
   resource: string;
+  hold: boolean;
   fresh: boolean;
   nonce: NonceBox;
   fetch: DpopFetch;
 }): Promise<DpopFetch> {
   const customer = { key: o.customer.key };
   const resource = new URL(o.resource).href;
+  const mint = () => o.source.credentialFor(customer, o.fresh ? { fresh: true } : {});
   // Minted now, so a refusal surfaces from fetchFor itself.
   let own: McpCredential | null = null;
-  if (o.fresh) own = await o.source.credentialFor(customer, { fresh: true });
+  if (o.hold) own = await mint();
   else await o.source.credentialFor(customer);
   // One re-mint at a time: concurrent requests after an expiry or a refusal share it.
   let minting: Promise<McpCredential> | null = null;
   const credential = async (): Promise<McpCredential> => {
-    if (!o.fresh) return o.source.credentialFor(customer);
+    if (!o.hold) return o.source.credentialFor(customer);
     if (own !== null && o.source.live(own)) return own;
-    minting ??= o.source.credentialFor(customer, { fresh: true }).finally(() => {
+    minting ??= mint().finally(() => {
       minting = null;
     });
     own = await minting;
@@ -65,7 +68,8 @@ export async function credentialBoundFetch(o: {
       headers.set("authorization", `DPoP ${cred.accessToken}`);
       const nonce = o.nonce.value;
       headers.set("dpop", cred.proof(method, href, nonce !== undefined ? { nonce } : {}));
-      return o.fetch(href, { ...init, method, headers });
+      // A redirect would re-send the door token, its proof and the request body to another URL.
+      return o.fetch(href, { ...init, method, headers, redirect: "error" });
     };
     let res = await send();
     o.nonce.value = res.headers.get("dpop-nonce") ?? o.nonce.value;
