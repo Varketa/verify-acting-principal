@@ -25,6 +25,9 @@ export function classify(e: unknown): Disposition {
   if (!(e instanceof OnBehalfError) || e.status >= 500) return NOTHING;
   // Nor does a rate limit, at any step: Varketa's token endpoint answers one before it reads the credential.
   if (e.status === 429) return NOTHING;
+  // Nor does a nonce challenge, at any step: one left after the kit's retry (a body that could not be resent, or a
+  // nonce that rotated again) refused the proof's freshness, not the credential.
+  if (e.code === "use_dpop_nonce") return NOTHING;
   // The server refused the kit's own request: a kit defect, not the credential's. It drops nothing.
   if (e.code !== null && KIT_DEFECTS.has(e.code)) {
     return { dropActor: false, dropCustomer: false, reason: "kit_defect", code: e.code };
@@ -37,9 +40,7 @@ export function classify(e: unknown): Disposition {
     return { dropActor: false, dropCustomer: false, reason: "sign_in_first" };
   }
   // At the door only a 401 says the token was refused; a 403 or a tool's own error does not.
-  // A 401 that still asks for a nonce (a body that could not be resent, or a nonce that rotated again) refused the
-  // proof's freshness, not the token.
-  if (e.step === "door") return e.status === 401 && e.code !== "use_dpop_nonce" ? CUSTOMER : NOTHING;
+  if (e.step === "door") return e.status === 401 ? CUSTOMER : NOTHING;
   // Hop 3 would resolve to no scope: what was elected for on-behalf calls is the cause, not the customer's credential.
   if (e.step === "door_token" && e.status === 400 && e.code === "invalid_scope") {
     return { dropActor: false, dropCustomer: false, reason: "not_set_up" };

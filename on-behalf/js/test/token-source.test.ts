@@ -261,7 +261,8 @@ test("the settled disposition rows", () => {
   assert.equal(new OnBehalfError("customer", 400, "invalid_dpop_proof").reason, "kit_defect");
   assert.deepEqual(e("door", 403, "insufficient_scope"), keep);
   for (const step of ["backend", "customer", "door_token", "door"] as const) {
-    assert.deepEqual(e(step, 429, "too_many_requests"), keep, step);
+    assert.deepEqual(e(step, 429, "too_many_requests"), keep, `${step} 429`);
+    assert.deepEqual(e(step, step === "door" ? 401 : 400, "use_dpop_nonce"), keep, `${step} nonce`);
   }
   assert.deepEqual(e("backend", 400, "invalid_grant"), keep);
   assert.deepEqual(classify(new Error("connect ECONNRESET")), keep);

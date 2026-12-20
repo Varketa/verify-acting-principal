@@ -123,6 +123,7 @@ Each failed call to Varketa or to `subjectToken` is an `OnBehalfError` with its 
 error, a timeout or a failing signer), `code` and `description`. `classify(e)` says what it drops:
 
 - an outage (5xx, a timeout, a network error) or a rate limit (429) drops nothing;
+- a nonce challenge left after the kit's one retry drops nothing;
 - hop 2's `invalid_grant` `actor_token_not_usable` drops hop 1;
 - a door 401 drops that customer's credential;
 - `invalid_dpop_proof` drops nothing, with reason `kit_defect` and the server's code: the kit built its request wrong;
