@@ -110,8 +110,8 @@ an uppercase escape in any vector file.
 
 `@varketa/mcp-on-behalf` (`on-behalf/`) has its own workflow, `.github/workflows/on-behalf-release.yml`, and its own
 tags, `v-on-behalf-X.Y.Z`; `release.yml` ignores them. Its steps mirror the ones above with the scripts in
-`on-behalf/release/`, and the `package` job of `.github/workflows/on-behalf-test.yml` is its dry run. Its preflight
-refuses a release while the fixture set `on-behalf/js/package.json` names is provisional.
+`on-behalf/release/`, and the `on-behalf-package` job of `.github/workflows/on-behalf-test.yml` is its dry run. Its
+preflight refuses a release while the fixture set `on-behalf/js/package.json` names is provisional.
 
 Before its first release, the owner adds an npm trusted publisher for `@varketa/mcp-on-behalf` naming workflow
 `on-behalf-release.yml` and environment `npm`, bootstrapping the first version by hand as in Owner setup step 5,

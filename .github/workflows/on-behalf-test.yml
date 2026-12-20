@@ -6,8 +6,9 @@ on:
   workflow_call: # on-behalf-release.yml runs these on the tagged commit before it builds
 permissions:
   contents: read
+# Job names no other workflow uses: main's required checks are test.yml's `js` and `package`, matched by name alone.
 jobs:
-  js:
+  on-behalf-js:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,7 +24,7 @@ jobs:
       - run: npm test
         working-directory: on-behalf/js
   # The release's dry run: the preflight and the same build on-behalf-release.yml runs, publishing nothing.
-  package:
+  on-behalf-package:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
