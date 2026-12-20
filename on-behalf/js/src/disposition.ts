@@ -23,6 +23,8 @@ const KIT_DEFECTS: ReadonlySet<string> = new Set(["invalid_dpop_proof"]);
 export function classify(e: unknown): Disposition {
   // A network error, a timeout or an outage (a 503 included) never invalidates a credential.
   if (!(e instanceof OnBehalfError) || e.status >= 500) return NOTHING;
+  // Nor does a rate limit, at any step: Varketa's token endpoint answers one before it reads the credential.
+  if (e.status === 429) return NOTHING;
   // The server refused the kit's own request: a kit defect, not the credential's. It drops nothing.
   if (e.code !== null && KIT_DEFECTS.has(e.code)) {
     return { dropActor: false, dropCustomer: false, reason: "kit_defect", code: e.code };
@@ -34,7 +36,7 @@ export function classify(e: unknown): Disposition {
   if (e.step === "subject" && e.code === "signed_out") {
     return { dropActor: false, dropCustomer: false, reason: "sign_in_first" };
   }
-  // At the door only a 401 says the token was refused; a 403, a 429 or a tool's own error does not.
+  // At the door only a 401 says the token was refused; a 403 or a tool's own error does not.
   // A 401 that still asks for a nonce (a body that could not be resent, or a nonce that rotated again) refused the
   // proof's freshness, not the token.
   if (e.step === "door") return e.status === 401 && e.code !== "use_dpop_nonce" ? CUSTOMER : NOTHING;

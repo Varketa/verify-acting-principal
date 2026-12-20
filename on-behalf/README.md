@@ -5,6 +5,8 @@ three token hops, binds every token to one DPoP key, and gives any MCP client th
 one. It caches customers' credentials only when you turn the cache on.
 
 Not yet released: version `0.0.0`, and its fixture set (`fixtures/v0`) is provisional. Do not depend on it yet.
+Varketa does not serve hop 3 for a customer's on-behalf session yet: it answers `invalid_grant`, so no call gets a
+door token.
 
 ## Server only
 
@@ -34,7 +36,7 @@ const backend = new BackendIdentity({
 });
 const onBehalf = createOnBehalf({
   varketaOrigin: "https://app.varketa.ai",
-  mcpResource: "https://<tenant>.varketa.ai/mcp",
+  mcpResource: process.env.VARKETA_MCP_URL!, // the door's /mcp URL as Varketa gives it, compared exactly at hop 3
   backend,
   subjectToken: clerkSubjectTokens({ secretKey: process.env.CLERK_SECRET_KEY!, template: "varketa" }),
 });
@@ -118,7 +120,7 @@ the kit again; it mints afresh.
 Each failed call to Varketa or to `subjectToken` is an `OnBehalfError` with its `step`, `status` (0 for a network
 error, a timeout or a failing signer), `code` and `description`. `classify(e)` says what it drops:
 
-- an outage (5xx, a timeout, a network error) drops nothing;
+- an outage (5xx, a timeout, a network error) or a rate limit (429) drops nothing;
 - hop 2's `invalid_grant` `actor_token_not_usable` drops hop 1;
 - a door 401 drops that customer's credential;
 - `invalid_dpop_proof` drops nothing, with reason `kit_defect` and the server's code: the kit built its request wrong;
