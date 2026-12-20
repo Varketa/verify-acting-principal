@@ -5,8 +5,10 @@ three token hops, binds every token to one DPoP key, and gives any MCP client th
 one. It caches customers' credentials only when you turn the cache on.
 
 Not yet released: version `0.0.0`, and its fixture set (`fixtures/v0`) is provisional. Do not depend on it yet.
-Varketa does not serve hop 3 for a customer's on-behalf session yet: it answers `invalid_grant`, so no call gets a
-door token.
+
+**It cannot reach the door today.** The kit gets through hops 1 and 2, where Varketa has turned acting for customers
+on, and then gets no door token, because Varketa's server does not serve hop 3 for a customer's on-behalf session
+yet: it answers `invalid_grant`. So no call to `/mcp` on a customer's behalf works with this version.
 
 ## Server only
 

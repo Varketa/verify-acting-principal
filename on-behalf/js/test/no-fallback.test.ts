@@ -67,6 +67,32 @@ test("no fallback arm is ever sent, and the IdP token goes to hop 2 only", async
   fake.done();
 });
 
+test("hop 3's invalid_grant fails closed: the kit's own error, nothing sent to the door, no other token tried", async () => {
+  const refused = { status: 400, body: { error: "invalid_grant" } };
+  const isRefusal = (e: unknown) =>
+    e instanceof OnBehalfError && e.step === "door_token" && e.status === 400 && e.code === "invalid_grant";
+  const mint = ["as:backend", "subject:sess_a", "as:customer", "as:door_token", "refused:door_token"];
+  for (const cache of [false, true]) {
+    for (const call of ["credentialFor", "fetchFor"] as const) {
+      const { kit, fake } = setup({ cache });
+      fake.once("door_token", refused);
+      await assert.rejects(kit[call](A), isRefusal, call);
+      assert.deepEqual(fake.log, mint, `${call}, cache ${cache}`);
+      fake.done();
+    }
+    // A fetch that already worked, whose next mint is refused, sends that request nowhere.
+    const { kit, fake, advance } = setup({ cache });
+    const f = await kit.fetchFor(A);
+    await f(MCP, rpc);
+    advance(5 * 60_000);
+    fake.log.length = 0;
+    fake.once("door_token", refused);
+    await assert.rejects(f(MCP, rpc), isRefusal);
+    assert.deepEqual(fake.log, mint, `a held fetch, cache ${cache}`);
+    fake.done();
+  }
+});
+
 test("no private key is in any request, credential, key set, error or the kit itself", async () => {
   const { kit, fake, pem } = await everyPath();
   const d = (createPrivateKey(pem).export({ format: "jwk" }) as { d: string }).d;
