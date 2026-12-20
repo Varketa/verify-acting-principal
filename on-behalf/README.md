@@ -126,6 +126,7 @@ error, a timeout or a failing signer), `code` and `description`. `classify(e)` s
 - hop 2's `invalid_grant` `actor_token_not_usable` drops hop 1;
 - a door 401 drops that customer's credential;
 - `invalid_dpop_proof` drops nothing, with reason `kit_defect` and the server's code: the kit built its request wrong;
+- hop 3's `invalid_scope` drops nothing, with reason `not_set_up`: no scope is set up for on-behalf calls;
 - any other 4xx at hop 2 or 3 drops that customer's credential;
 - a fetch's `signed_out` refusal drops nothing, with reason `sign_in_first`.
 

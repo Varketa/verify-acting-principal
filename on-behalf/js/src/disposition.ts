@@ -40,6 +40,10 @@ export function classify(e: unknown): Disposition {
   // A 401 that still asks for a nonce (a body that could not be resent, or a nonce that rotated again) refused the
   // proof's freshness, not the token.
   if (e.step === "door") return e.status === 401 && e.code !== "use_dpop_nonce" ? CUSTOMER : NOTHING;
+  // Hop 3 would resolve to no scope: what was elected for on-behalf calls is the cause, not the customer's credential.
+  if (e.step === "door_token" && e.status === 400 && e.code === "invalid_scope") {
+    return { dropActor: false, dropCustomer: false, reason: "not_set_up" };
+  }
   // Any other 4xx at hops 2 and 3 (hop 3's invalid_grant among them) drops the customer.
   if ((e.step === "customer" || e.step === "door_token") && e.status >= 400) return CUSTOMER;
   return NOTHING;

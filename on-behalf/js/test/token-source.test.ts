@@ -250,6 +250,7 @@ test("the settled disposition rows", () => {
   const defect = { dropActor: false, dropCustomer: false, reason: "kit_defect", code: "invalid_dpop_proof" };
   assert.deepEqual(e("customer", 400, "invalid_grant", "actor_token_not_usable"), { ...drop, dropActor: true });
   assert.deepEqual(e("door_token", 400, "invalid_grant"), drop);
+  assert.deepEqual(e("door_token", 400, "invalid_scope"), { ...keep, reason: "not_set_up" });
   assert.deepEqual(e("door", 401, "invalid_token"), drop);
   assert.deepEqual(e("customer", 403, "access_denied"), drop);
   for (const step of ["subject", "backend", "customer", "door_token", "door"] as const) {
